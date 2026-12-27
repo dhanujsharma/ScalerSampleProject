@@ -208,8 +208,9 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     port = int(os.environ.get('PORT', '8080'))
 
+    # Binding to 0.0.0.0 is required so the container port is reachable (B104)
     server = ThreadingHTTPServer(
-        ('0.0.0.0', port),
+        ('0.0.0.0', port),  # nosec B104
         Handler
     )
 

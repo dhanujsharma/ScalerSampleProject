@@ -1,0 +1,58 @@
+name: PR checks
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest
+      - name: SAST (Bandit)
+        run: bandit -r app
+
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Secret scan (Gitleaks)
+        run: >
+          docker run --rm -v "$PWD:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.28.0 git /repo --redact --verbose
+      - name: Dependency and config scan (Trivy)
+        run: >
+          docker run --rm -v "$PWD:/repo" aquasec/trivy:0.77.0 fs
+          --scanners vuln,secret,misconfig --severity HIGH,CRITICAL
+          --ignore-unfixed --exit-code 1 /repo
+
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build image
+        run: docker buildx build --load -t task-board:ci .
+      - name: Image scan (Trivy)
+        run: >
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          aquasec/trivy:0.77.0 image --severity HIGH,CRITICAL
+          --ignore-unfixed --exit-code 1 task-board:ci
+      - name: API integration tests
+        run: |
+          docker run -d --name task-board -p 8080:8080 task-board:ci
+          bash scripts/integration_test.sh
+      - name: Container logs
+        if: always()
+        run: docker logs task-board || true
